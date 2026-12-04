@@ -1,0 +1,57 @@
+# Local full stack: Postgres, Redis, API, voice gateway.
+# Usage: docker compose -f infrastructure/docker/docker-compose.yml up --build
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: robinx
+      POSTGRES_PASSWORD: robinx_local_only
+      POSTGRES_DB: robinx
+    ports: ["5432:5432"]
+    volumes: [pgdata:/var/lib/postgresql/data]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U robinx"]
+      interval: 5s
+      retries: 10
+
+  redis:
+    image: redis:7-alpine
+    ports: ["6379:6379"]
+    command: ["redis-server", "--appendonly", "yes"]
+    volumes: [redisdata:/data]
+
+  api:
+    build: ../../backend
+    depends_on:
+      postgres: { condition: service_healthy }
+      redis: { condition: service_started }
+    environment:
+      ENV: development
+      DATABASE_URL: postgresql+asyncpg://robinx:robinx_local_only@postgres:5432/robinx
+      REDIS_URL: redis://redis:6379/0
+      SECRET_KEY: local-dev-secret-change-me-please-32chars
+      TELEPHONY_PROVIDER: ${TELEPHONY_PROVIDER:-sandbox}
+      TELEPHONY_WEBHOOK_SECRET: ${TELEPHONY_WEBHOOK_SECRET:-dev-webhook-secret}
+      INTERNAL_SERVICE_TOKEN: ${INTERNAL_SERVICE_TOKEN:-dev-internal-token}
+      AI_TEXT_PROVIDER: ${AI_TEXT_PROVIDER:-freebuff}
+      FREEBUFF_API_KEY: ${FREEBUFF_API_KEY:-}
+      FREEBUFF_MODEL: ${FREEBUFF_MODEL:-google/gemini-2.5-flash}
+      GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+      API_BASE_URL: http://api:8080
+      MEDIA_STREAM_PUBLIC_URL: ws://localhost:8081/v1/sessions
+    ports: ["8000:8080"]
+
+  gateway:
+    build: ../../voice-gateway
+    depends_on: [api]
+    environment:
+      ENV: development
+      BACKEND_BASE_URL: http://api:8080
+      INTERNAL_SERVICE_TOKEN: ${INTERNAL_SERVICE_TOKEN:-dev-internal-token}
+      GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+      TELEPHONY_PROVIDER: ${TELEPHONY_PROVIDER:-sandbox}
+    ports: ["8081:8080"]
+
+volumes:
+  pgdata:
+  redisdata:

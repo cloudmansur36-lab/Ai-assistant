@@ -1,0 +1,30 @@
+name: backend
+
+on:
+  push:
+    paths: ["backend/**", ".github/workflows/backend.yml"]
+  pull_request:
+    paths: ["backend/**"]
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - run: pip install -r requirements.txt -r requirements-dev.txt
+      - name: Lint
+        run: ruff check app tests
+      - name: Tests
+        run: pytest -q
+      - name: Migrations apply cleanly (PostgreSQL)
+        run: |
+          docker run -d --name pg -e POSTGRES_PASSWORD=postgres -e POSTGRES_DB=robinx_test -p 5432:5432 postgres:16-alpine
+          for i in $(seq 1 30); do pg_isready -h localhost -p 5432 -U postgres && break; sleep 2; done
+          ROBINX_DATABASE_URL=postgresql+asyncpg://postgres:postgres@localhost:5432/robinx_test alembic upgrade head

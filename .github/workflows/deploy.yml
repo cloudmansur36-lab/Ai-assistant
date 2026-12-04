@@ -1,0 +1,47 @@
+name: deploy
+
+on:
+  workflow_dispatch:
+    inputs:
+      environment:
+        description: Target environment
+        type: choice
+        options: [staging, production]
+        required: true
+
+permissions:
+  contents: read
+  id-token: write
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    environment: ${{ inputs.environment }}
+    steps:
+      - uses: actions/checkout@v4
+      # Requires Workload Identity Federation; no long-lived GCP keys in CI.
+      - uses: google-github-actions/auth@v2
+        with:
+          workload_identity_provider: ${{ secrets.GCP_WORKLOAD_IDENTITY_PROVIDER }}
+          service_account: ${{ secrets.GCP_DEPLOY_SERVICE_ACCOUNT }}
+      - uses: google-github-actions/setup-gcloud@v2
+      - name: Build and push images
+        run: |
+          PROJECT="${{ secrets.GCP_PROJECT_ID }}"
+          REGION="${{ secrets.GCP_REGION }}"
+          TAG="${GITHUB_SHA::12}"
+          gcloud builds submit backend --tag "$REGION-docker.pkg.dev/$PROJECT/robinx/api:$TAG"
+          gcloud builds submit voice-gateway --tag "$REGION-docker.pkg.dev/$PROJECT/robinx/gateway:$TAG"
+      - name: Deploy Cloud Run
+        run: |
+          PROJECT="${{ secrets.GCP_PROJECT_ID }}"
+          REGION="${{ secrets.GCP_REGION }}"
+          TAG="${GITHUB_SHA::12}"
+          gcloud run deploy robinx-api --image "$REGION-docker.pkg.dev/$PROJECT/robinx/api:$TAG" \
+            --region "$REGION" --platform managed --allow-unauthenticated --port 8080 \
+            --set-env-vars "ENV=${{ inputs.environment }}" --update-secrets "DATABASE_URL=DATABASE_URL:latest,SECRET_KEY=SECRET_KEY:latest,GEMINI_API_KEY=GEMINI_API_KEY:latest"
+          # Gateway must keep long-lived WebSockets: no CPU throttling, min instance 1.
+          gcloud run deploy robinx-gateway --image "$REGION-docker.pkg.dev/$PROJECT/robinx/gateway:$TAG" \
+            --region "$REGION" --platform managed --allow-unauthenticated --port 8080 \
+            --timeout 3600 --min-instances 1 --no-cpu-throttling --session-affinity \
+            --set-env-vars "ENV=${{ inputs.environment }}" --update-secrets "GEMINI_API_KEY=GEMINI_API_KEY:latest"
